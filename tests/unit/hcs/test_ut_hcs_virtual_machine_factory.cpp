@@ -35,6 +35,8 @@
 #include "tests/unit/windows/mock_file_io_api.h"
 #include "tests/unit/windows/mock_net_io_api.h"
 
+#include <computenetwork.h>
+
 #include <memory>
 
 namespace mp = multipass;
@@ -112,6 +114,34 @@ TEST_F(HyperVHCSVirtualMachineFactory_UnitTests, usesDedicatedBackendDirectory)
 }
 
 // ---------------------------------------------------------
+
+TEST_F(HyperVHCSVirtualMachineFactory_UnitTests, enablesForwardingOnNewAZNetwork)
+{
+    EXPECT_CALL(mock_net_io_api,
+                SetIpInterfaceEntry(Pointee(Field(&MIB_IPINTERFACE_ROW::ForwardingEnabled, TRUE))))
+        .WillOnce(Return(NO_ERROR));
+
+    ASSERT_NO_THROW(construct_factory());
+}
+
+TEST_F(HyperVHCSVirtualMachineFactory_UnitTests, enablesForwardingOnExistingAZNetwork)
+{
+    EXPECT_CALL(mock_hcn, create_network)
+        .WillOnce(Return(hcs_op_result_t{HCN_E_NETWORK_ALREADY_EXISTS, L""}));
+    EXPECT_CALL(mock_net_io_api,
+                SetIpInterfaceEntry(Pointee(Field(&MIB_IPINTERFACE_ROW::ForwardingEnabled, TRUE))))
+        .WillOnce(Return(NO_ERROR));
+
+    ASSERT_NO_THROW(uut_t(dummy_data_dir.path(), az_manager));
+}
+
+TEST_F(HyperVHCSVirtualMachineFactory_UnitTests, doesNotEnableForwardingWhenAZNetworkCreationFails)
+{
+    EXPECT_CALL(mock_hcn, create_network).WillOnce(Return(hcs_op_result_t{E_FAIL, L""}));
+    EXPECT_CALL(mock_net_io_api, SetIpInterfaceEntry).Times(0);
+
+    EXPECT_THROW(uut_t(dummy_data_dir.path(), az_manager), mhv::CreateNetworkException);
+}
 
 TEST_F(HyperVHCSVirtualMachineFactory_UnitTests, removeResourcesForImplVmExists)
 {

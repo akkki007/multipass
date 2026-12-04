@@ -356,27 +356,28 @@ std::unordered_map<std::string, std::string> HCSVirtualMachineFactory::create_az
             .ipams = {{.type = hcn::HcnIpamType::Static(),
                        .subnets = {{.ip_address_prefix = {zone.get_subnet().to_cidr()}}}}}};
 
-        if (const auto create_network_result = HCN().create_network(network_params))
-        {
-            // Enable forwarding for this network so that instances in different zones can
-            // communicate with each other.
-            MIB_IPINTERFACE_ROW row;
-            MP_NETIOAPI.InitializeIpInterfaceEntry(&row);
-            row.Family = AF_INET;
-            row.InterfaceLuid = luid_for_hcn_network(name);
-            row.ForwardingEnabled = true;
-
-            if (const auto set_iface_result = MP_NETIOAPI.SetIpInterfaceEntry(&row);
-                set_iface_result != NO_ERROR)
-            {
-                mpl::error(log_category, "Could not set IP forwarding for {}", name);
-            }
-        }
-        else if (static_cast<HRESULT>(create_network_result.code) != HCN_E_NETWORK_ALREADY_EXISTS)
+        if (const auto create_network_result = HCN().create_network(network_params);
+            !create_network_result &&
+            static_cast<HRESULT>(create_network_result.code) != HCN_E_NETWORK_ALREADY_EXISTS)
         {
             throw CreateNetworkException{"Could not create network for {}, status: {}",
                                          zone.get_name(),
                                          create_network_result};
+        }
+
+        // Enable forwarding for this network so that instances in different zones can
+        // communicate with each other. This is done even if the network already existed, because
+        // the setting does not persist across host reboots.
+        MIB_IPINTERFACE_ROW row;
+        MP_NETIOAPI.InitializeIpInterfaceEntry(&row);
+        row.Family = AF_INET;
+        row.InterfaceLuid = luid_for_hcn_network(name);
+        row.ForwardingEnabled = true;
+
+        if (const auto set_iface_result = MP_NETIOAPI.SetIpInterfaceEntry(&row);
+            set_iface_result != NO_ERROR)
+        {
+            mpl::error(log_category, "Could not set IP forwarding for {}", name);
         }
 
         az_mapping.emplace(zone.get_name(), network_params.guid);
